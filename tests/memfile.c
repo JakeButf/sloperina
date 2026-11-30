@@ -60,7 +60,18 @@ static uintptr_t function_at(uint32_t off)
 #undef MAIN_FN
 #define MAIN_FN(type, off) ((type)function_at(off))
 
+#include "hsmem.h"
+static bool mock_hookshot_restored = true;
+static int mock_hookshot_calls;
+static bool fake_hookshot_restore(const hsmem_snapshot_t *in, bool session)
+{ mock_hookshot_calls++; return mock_hookshot_restored; }
+#define hsmem_restore fake_hookshot_restore
 #include "../src/ootgz/memfile.c"
+#undef hsmem_restore
+
+bool hsstore_snapshot_tracked(uint32_t key) { return false; }
+void hsstore_snapshot_restore(uint32_t key, bool stored) { }
+int actors_named(const char *name, uintptr_t *out, int max) { return 0; }
 
 
 /* --- a simulated SD card: folders and files, and a folder's listing -------------------------------- */
@@ -2433,6 +2444,65 @@ static void test_bss_pool_and_error_reporting(void)
   puts("PASS: BSS pool, in-place save_buf shrinking, fallback promotion, coalescing, and non-OOM errors");
 }
 
+static void test_hookshot_section_and_load_phase(void)
+{
+  init_env(0x5B8);
+  test_build.version = "1.0.0";
+  assert(memfile_save(0));
+  complete_mock_save(GD_SAVE_MAGIC, 256, "HOOKSHOT_TEST");
+  memfile_frame();
+  memfile_t *st = &memfiles[0];
+  st->hookshot.version = HSMEM_VERSION;
+  st->hookshot.count = 1;
+  hsmem_record_t *r = &st->hookshot.records[0];
+  r->key = 0xAD28A0F2u; r->bucket_count = 1;
+  strcpy(r->bone, "Root"); r->tracked_storage = 1; r->record[0xDF] = 2;
+  assert(hsmem_valid(&st->hookshot));
+  uint32_t size;
+  uint8_t *encoded = szm_encode(st, "hookshot", &size);
+  assert(encoded);
+  memfile_t decoded = { 0 };
+  assert(!szm_decode(encoded, size, &decoded));
+  assert(decoded.hookshot.count == 1 && decoded.hookshot.records[0].tracked_storage == 1);
+  assert(decoded.hookshot.records[0].record[0xDF] == 2 && !decoded.hookshot_session_refs);
+  free_memfile(&decoded);
+
+  /* Locate HSHT and make a CRC-valid but invalid snapshot. */
+  szm_header_t *h = (szm_header_t *)encoded;
+  uint32_t at = h->header_size;
+  while (*(uint32_t *)(encoded + at) != SZM_HOOKSHOT) at += 8 + *(uint32_t *)(encoded + at + 4);
+  uint32_t hs_at = at;
+  uint32_t invalid = HSMEM_RECORDS + 1;
+  memcpy(encoded + hs_at + 12, &invalid, 4);
+  h->body_crc = crc32(encoded + h->header_size, h->body_size);
+  assert(szm_decode(encoded, size, &decoded));
+  free_memfile(&decoded);
+  /* Older files with no HSHT section load with hookshot restoration off. */
+  h->body_size = hs_at - h->header_size;
+  h->body_crc = crc32(encoded + h->header_size, h->body_size);
+  assert(!szm_decode(encoded, hs_at, &decoded));
+  assert(!decoded.hookshot.count && !decoded.hookshot.version);
+  free_memfile(&decoded); free16(encoded);
+
+  active_slot = 0; fast_load = true;
+  mock_hookshot_calls = 0; mock_hookshot_restored = false;
+  finish_load(); assert(phase == L_HOOKSHOT && !mock_hookshot_calls);
+  memfile_frame(); assert(phase == L_HOOKSHOT && mock_hookshot_calls == 1);
+  mock_hookshot_restored = true;
+  memfile_frame(); assert(phase == L_IDLE && mock_hookshot_calls == 2);
+  /* Full reload keeps the pre-existing camera guard after the hook restore. */
+  fast_load = false; st->have_camera = true;
+  finish_load(); memfile_frame();
+  assert(phase == L_CAMERA && camera_guard == 1);
+  /* A timeout is an explicit partial-load failure, never silent success. */
+  fast_load = true; mock_hookshot_restored = false;
+  finish_load(); phase_frames = 2 * GAME_FPS - 1; memfile_frame();
+  assert(phase == L_IDLE && strstr(last_notice, "hookshot restore failed"));
+  mock_hookshot_restored = true;
+  free_memfile(st);
+  puts("PASS: HSHT export/import, malformed/old files, restore ordering/retry/timeout, full-load camera guard");
+}
+
 int main(void)
 {
   test_async_save_and_staging();
@@ -2449,5 +2519,6 @@ int main(void)
   test_phase2_bb_vel_savepos();
   test_phase3_rng_mgrs_cutscene();
   test_bss_pool_and_error_reporting();
+  test_hookshot_section_and_load_phase();
   return 0;
 }

@@ -26,6 +26,7 @@
  * (z64hd hs_hit_vt, absent on 1.1.1): storage doesn't work on 1.1.1 anyway, and the hit's words were recorded on
  * 1.0. Telling storage and the hook's drawing only read, and work on both. */
 #include "hsstore.h"
+#include "hstrace.h"
 
 #include "airwall.h"
 #include "enemyhp.h" /* actors_named */
@@ -126,6 +127,24 @@ static uintptr_t weapon_record(uint32_t key)
 
 static uint8_t u8_at(uintptr_t a) { return *(const volatile uint8_t *)a; }
 
+bool hsstore_snapshot_tracked(uint32_t key)
+{
+  for (unsigned i = 0; i < N_WEAPONS; i++)
+    if (weapons[i].key == key) return track[i].stored;
+  return false;
+}
+
+void hsstore_snapshot_restore(uint32_t key, bool stored)
+{
+  for (unsigned i = 0; i < N_WEAPONS; i++) {
+    if (weapons[i].key != key) continue;
+    uintptr_t rec = weapon_record(key);
+    bool active = rec && u8_at(rec + REC_ACTIVE);
+    track[i] = (weapon_t){ .stored = stored, .have = rec ? stored && !active && !u8_at(rec + REC_READY) : -1,
+                          .last_active = active };
+  }
+}
+
 int hsstore_have(void)
 {
   int have = -1;
@@ -222,6 +241,7 @@ static void weapon_frame(unsigned i)
     w->stored = false;
 
   if (active && !w->last_active) { /* a shot starts */
+    hstrace_take("shot-start");
     w->shot_on = true, w->shot_used = w->stored, w->shot_forced = false, w->shot_states = 0, w->shot_frames = 0;
     if (force_on && !w->stored && state == 0) {
       w->shot_forced = medium_hit();
@@ -247,6 +267,7 @@ static void weapon_frame(unsigned i)
   }
   int have = w->stored && !active && !ready;
   if (have != w->have && w->have >= 0) {
+    hstrace_take(have ? "tracker-on" : "tracker-off");
     const float *t = (const float *)(rec + REC_TARGET);
     if (have) {
       log_printf("hs storage: %s on, aimed at %.2f, %.2f, %.2f", name, (double)t[0], (double)t[1], (double)t[2]);
@@ -262,6 +283,7 @@ static void hook_track_frame(void);
 
 void hsstore_frame(void)
 {
+  hstrace_frame();
   for (unsigned i = 0; i < N_WEAPONS; i++)
     weapon_frame(i);
   hook_track_frame();

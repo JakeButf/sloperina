@@ -22,7 +22,7 @@ def main():
     exe = out / ("memfile" + (".exe" if os.name == "nt" else ""))
     commands = [
         [args.cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
-         "-Wno-unused-parameter", "-Isrc/ootgz", "tests/memfile.c", "-o", str(exe), "-lm"],
+         "-Wno-unused-parameter", "-Isrc/ootgz", "tests/memfile.c", "src/ootgz/hsmem.c", "src/ootgz/hstrace.c", "-o", str(exe), "-lm"],
         [str(exe)],
     ]
     for command in commands:

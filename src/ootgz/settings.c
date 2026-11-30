@@ -72,7 +72,7 @@
 #define OLD_SETTINGS_FILE SD_OLD_DIR "/settings.ini"
 #define SAVE_GAP_FRAMES (2 * GAME_FPS) /* between settings writes */
 #define SETTINGS_TEXT_MAX 4096 /* the settings file's size limit, both ways */
-#define LOG_CHUNK 8192         /* the most log text written at once */
+#define LOG_CHUNK 65536         /* the most log text written at once */
 /* Raised when an update changes what an existing file should mean; settings_load updates older files:
  *   1: frame advance is off by default: off once in files from before (they all saved it on)
  *   2: the free camera has a bind by default (R + rs-up): given it once in files from before that left it unbound */

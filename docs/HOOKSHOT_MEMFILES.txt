@@ -1,0 +1,98 @@
+Hookshot storage in memfiles
+
+This branch preserves hookshot storage in new memfiles. On 2026-11-30 the user
+confirmed that console test7 works after the previous restore attempts failed.
+The report confirms the tested setup; it does not establish every weapon,
+target, scene transition, or exported-save/restart combination.
+
+Use
+---
+Create hookshot storage, save a NEW memfile, consume the storage, then load the
+memfile and fire again. Check the remote interaction, not just the storage HUD.
+The feature is automatic. Disable forced storage when validating restoration.
+The new HSHT version4 section requires newly captured hookshot memfiles. Files
+without an HSHT section still load without restoring hookshot state; older
+experimental HSHT versions are rejected explicitly.
+
+Why the controller matters
+--------------------------
+The working capture had a separate native Bullet collision controller enabled
+and registered, with three contacts to the target body. The previous restore
+recovered the cached HitCheck query exactly but left that controller disabled,
+with no contacts and the position/velocity from the consumed shot.
+
+hsmem.c now captures the manager records, six hook states, cached records,
+actor references, query state and controller motion. Restoration rebinds live
+actor references and restores the native controller through its position,
+rotation, linear/angular velocity, disable and enable functions. Main-body
+collision suppression is restored through its native queued setter. Only
+previous float motion history is copied after the native motion setters.
+Contact allocations, body IDs, vtables and manager links are not copied from
+the save. The game must regenerate contacts from the restored controller.
+
+The controller recovery is verified for the runtime-dispatched 1.0.0 build,
+main build ID 33FA6C2C23848282A77E8B88A0A93F4887C55920, class+4BD2270,
+mode 2 and flags 0/1. Motion must be finite and angular velocity zero. Unsupported
+stored-controller states are rejected. This does not enable the original
+storage glitch on a patched game or implement arbitrary mid-flight savestates.
+
+Actor references
+----------------
+Scene targets use actor name plus Banc InstanceId. Link and the current hook
+have explicit roles. Transient targets without Banc identity use runtime IDs
+only within the current session; imported memfiles cannot trust those IDs.
+The native ActorLink binder performs current reference bookkeeping. Missing
+objects are retried for two seconds of mod frames and then reported. A load
+can partially apply before a later hookshot recovery fails; it is not atomic.
+
+Format and source
+-----------------
+HSHT v4 is optional within SZMF format 2. Its header contains version/count;
+each record is 3000 bytes, with at most eight records and a 24008-byte full
+snapshot. hsmem.h has static layout assertions; hsmem_valid checks data before
+use. memfile.c performs restoration after actors/camera and preserves the
+full-load camera guard. hsstore.c restores the detector and resets its history.
+
+hstrace.c retains the bounded diagnostics from the successful build (48 snapshots,
+with first/second/fourth-frame follow-ups for the first three shots). The larger
+logger buffers are intentional. Diagnostic collection is read-only and does
+not supply values to restoration. This branch retains the tested runtime code.
+
+Native entry points (main-relative, verified build above):
+  386BA70 disable controller; 386BA20 enable/register
+  386BB80 position; 386BC60 rotation; 386BBC0 linear velocity
+  386BCD0 angular velocity; 1A9C00 queued body suppression
+  2F9EFD0 HitCheck result generation; 2F9F160 contact collection
+Controller +130 refers to an external contact collection, not a body pointer.
+The named controller's own +F0 collection supplies the HitCheck contacts.
+
+Build and validation
+--------------------
+Based on PracticeROM/sloperina a1876f59c52a84f4b50e79e20c200b94721a63e1,
+plus JakeButf's console pipeline f224c1891b5e7c4c72c36d5039e089fe18d13d6e.
+Upstream authorship and LICENSE remain intact.
+
+  python3 -B tests/run_hsmem.py
+  python3 -B tests/run_memfile.py
+  make -j4 DEVKITPRO=<toolchain-root> PACKAGE_VERSION=0.0.17-hsmem-console-test7
+
+The branch pins patch v5 to reproduce the installed console configuration.
+No-void is disabled because that stub requires patch v6. Do not mix patch
+versions. Follow INSTALLATION.md for the appropriate platform installation.
+
+Host tests cover consumed-controller recovery, current actor identities,
+pointer preservation, malformed/unsupported states, HSHT import/export,
+restoration ordering/retry/timeout and diagnostic read-only behavior.
+Additional research fixtures executed the native ARM64 controller setters on
+the actual recorded motion and verified all 144 bytes plus registration and
+queued suppression. Those fixtures did not emulate the full physics world.
+The original game image and console heap logs are not included in this branch.
+
+Successful console artifact:
+  Version: 0.0.17-hsmem-console-test7
+  Module SHA256: 853a61bd50436e2707d1004526cba91762336472bc5138fc5ab657f7394f46e0
+  Main IPS SHA256: 32ea32ea443932602645930ee398b68d023eb21ba34f003fd7c5ef515ace3b3a
+  Result: user-confirmed working, 2026-11-30
+No prebuilt game package is published here. Further regression checks should
+cover longshot, saving without storage then loading, target unloading, full
+scene reload, and export/import after restart.

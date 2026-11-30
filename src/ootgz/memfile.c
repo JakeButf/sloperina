@@ -19,6 +19,7 @@
 #include "flagnames.h"
 #include "gamedata.h"
 #include "gfx.h"
+#include "hsmem.h"
 #include "lang.h"
 #include "link.h"
 #include "quests.h"
@@ -194,6 +195,8 @@ typedef struct {
   uint8_t          *actor_bb;
   uint32_t          actor_bb_size;
   bool              have_actors, actors_truncated;
+  hsmem_snapshot_t   hookshot;
+  bool              hookshot_session_refs; /* RAM capture only; never trusted after import */
   char              map[GD_STR_LEN], start[GD_STR_LEN];
   double            x, y, z, fx, fz;
   bool              have_pos, have_life, have_magic, have_time;
@@ -249,6 +252,7 @@ static enum {
   L_MOVING,
   L_ACTORS,
   L_CAMERA,
+  L_HOOKSHOT,
 } phase;
 
 static int       active_slot;
@@ -2364,14 +2368,29 @@ static void restore_actors_pass(const memfile_t *st, bool first, bool last)
                (unsigned)actor_tot_dead, (unsigned)actor_tot_missing);
 }
 
-static void finish_load(void)
+static void complete_load(void)
 {
   if (fast_load) {
     refresh_warp_mgr(&memfiles[active_slot]);
   }
   gfx_notice("memfile loaded");
   status[0] = 0;
-  set_phase(L_IDLE);
+  if (!fast_load && memfiles[active_slot].have_camera && memfiles[active_slot].hookshot.count) {
+    set_phase(L_CAMERA);
+    camera_guard = 1;
+  } else {
+    set_phase(L_IDLE);
+  }
+}
+
+static void finish_load(void)
+{
+  if (memfiles[active_slot].hookshot.count) {
+    set_phase(L_HOOKSHOT);
+    snprintf(status, sizeof(status), "restoring hookshot state");
+  } else {
+    complete_load();
+  }
 }
 
 static void begin_actors_or_camera(const memfile_t *st)
@@ -2563,6 +2582,12 @@ bool memfile_save(int s)
   staging.have_magic = gd_get_int(F_MAGIC, &staging.magic);
   staging.have_nayru = nayru_get(&staging.nayru_left, &staging.nayru_total);
   capture_link_extra(&staging);
+  if (!hsmem_capture(&staging.hookshot)) {
+    free_memfile(&staging);
+    gfx_notice("can't save memfile: hookshot state incomplete (see log)");
+    return false;
+  }
+  staging.hookshot_session_refs = true;
   bool child = false;
   staging.child = gd_get_bool(F_IS_CHILDHOOD, &child) ? child : -1;
   staging.have_time = time_of_day(&staging.time);
@@ -2881,6 +2906,17 @@ static void step_full_load(const memfile_t *st, uint8_t *mgr, const uint8_t *des
 
 static void step_post_move(const memfile_t *st)
 {
+  if (phase == L_HOOKSHOT) {
+    if (hsmem_restore(&st->hookshot, st->hookshot_session_refs)) {
+      complete_load();
+    } else if (phase_frames >= 2 * GAME_FPS) {
+      log_printf("hs memfile: restore failed: %s; slot %d", hsmem_error(), active_slot + 1);
+      fail("memfile loaded, but hookshot restore failed (see log)");
+    } else if (phase_frames == 1) {
+      log_printf("hs memfile: waiting: %s", hsmem_error());
+    }
+    return;
+  }
   if (phase == L_MOVING) {
     if (link_at(st, phase_frames)) {
       restore_link_extra(st);
@@ -2983,6 +3019,10 @@ static void step_post_move(const memfile_t *st)
       finish_load();
     } else {
       if (!camera_reapplies) {
+        if (st->hookshot.count) {
+          finish_load();
+          return;
+        }
         gfx_notice("memfile loaded"); /* watched a while longer (camera_guard), quietly */
         status[0] = 0;
       }
@@ -3060,6 +3100,7 @@ void memfile_frame(void)
 #define SZM_ACTORS      SZM_TAG('A', 'C', 'T', 'R') /* scene actors: { u8 flags, u32 record_size, records } */
 #define SZM_ACTOR_BB    SZM_TAG('A', 'B', 'B', 'D') /* per-actor Blackboard primitive pool */
 #define SZM_EXTRA       SZM_TAG('X', 'T', 'R', 'A') /* Link velocity, fall/JS history, SavePos, RNG, 8-unit ring */
+#define SZM_HOOKSHOT    SZM_TAG('H', 'S', 'H', 'T') /* versioned pointer-free hookshot snapshot */
 #define SZM_SCALAR_SIZE 18u /* format 2's records; a file's own are at least this */
 #define SZM_STRING_SIZE (4u + GD_STR_LEN)
 #define SZM_ACTOR_SIZE  78u /* + u32 bb_off, u32 bb_len after name_hash */
@@ -3276,6 +3317,12 @@ static uint8_t *szm_encode(const memfile_t *st, const char *name, uint32_t *size
     OUT(&o, st->void_ring_cell);
     OUT(&o, st->void_ring_face);
     OUT(&o, st->void_ring_phase);
+    out_end(&o, at);
+  }
+
+  if (st->hookshot.version) {
+    at = out_begin(&o, SZM_HOOKSHOT);
+    out_bytes(&o, &st->hookshot, 8u + st->hookshot.count * (uint32_t)sizeof(hsmem_record_t));
     out_end(&o, at);
   }
 
@@ -3505,7 +3552,7 @@ static const char *szm_decode(const uint8_t *p, uint32_t n, memfile_t *st)
   if (h.body_size != n - h.header_size || crc32(p + h.header_size, h.body_size) != h.body_crc)
     return "that memfile is damaged";
 
-  bool have_state = false, seen_scalars = false, seen_strs = false, seen_actors = false;
+  bool have_state = false, seen_scalars = false, seen_strs = false, seen_actors = false, seen_hookshot = false;
   for (uint32_t at = h.header_size; at < n;) {
     uint32_t tag, size;
     if (n - at < 8)
@@ -3551,6 +3598,19 @@ static const char *szm_decode(const uint8_t *p, uint32_t n, memfile_t *st)
       }
     } else if (tag == SZM_EXTRA) {
       szm_extra(&in, st);
+    } else if (tag == SZM_HOOKSHOT) {
+      uint32_t version, count;
+      if (seen_hookshot || !IN(&in, version) || !IN(&in, count))
+        return "that memfile's hookshot data isn't readable";
+      seen_hookshot = true;
+      if (version != HSMEM_VERSION)
+        return "that memfile needs another hookshot snapshot version";
+      if (count > HSMEM_RECORDS || size != 8u + count * (uint32_t)sizeof(hsmem_record_t))
+        return "that memfile's hookshot data isn't readable";
+      memcpy(&st->hookshot, body, size);
+      st->hookshot_session_refs = false;
+      if (!hsmem_valid(&st->hookshot))
+        return "that memfile's hookshot data isn't readable";
     }
   }
   if (!st->save_buf || !have_state)

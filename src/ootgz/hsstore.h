@@ -16,6 +16,9 @@ bool hsstore_force_enabled(void);
 void hsstore_force_set(bool on);
 /* game thread, once a frame, before ragdoll_frame */
 void hsstore_frame(void);
+/* Memfiles restore the detector alongside the actual weapon/state objects. */
+bool hsstore_snapshot_tracked(uint32_t key);
+void hsstore_snapshot_restore(uint32_t key, bool stored);
 
 /* game thread: the hooks (Shootable_Hook actors) near Link and each weapon's aim while it's in use or stored, as
  * world lines (from, to) with a colour (airwall.h AW_HOOK*); how many. A hook out (state 4 or 5): a gold box; a hook

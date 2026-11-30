@@ -130,7 +130,7 @@ static int log_head;
 /* Lines waiting to be written to the log file (settings.c, on the game's thread): log_printf can be
  * called from the drawing thread too, so the buffer has a small lock. Kept from the start, so the lines
  * before the SD card is mounted get written too; if it fills up before then, the newest are dropped. */
-#define FILE_PENDING_SIZE 32768
+#define FILE_PENDING_SIZE 524288 /* Diagnostic build: retain bounded hook dumps until the SD logger drains. */
 static char file_pending[FILE_PENDING_SIZE];
 static size_t file_pending_len;
 static volatile int file_lock;
