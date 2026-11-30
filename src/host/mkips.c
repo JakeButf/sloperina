@@ -191,7 +191,7 @@ int main(int argc, char **argv)
     return 1;
   }
   uint32_t no_void_at = build->cave_start + OOTGZ_NO_VOID_OFF;
-  if (build->abyss_check && ((build->lock_slot & 7) || !build->lock_slot || stores_at + stores_size > no_void_at ||
+  if (OOTGZ_PATCH_VERSION >= 6 && build->abyss_check && ((build->lock_slot & 7) || !build->lock_slot || stores_at + stores_size > no_void_at ||
                              no_void_at + NO_VOID_SIZE > build->cave_end)) {
     fprintf(stderr, "no room for the no-void stub, or no lock slot, for %s\n", build->version);
     return 1;
@@ -286,7 +286,7 @@ int main(int argc, char **argv)
     write_record(f, site_at, branch, sizeof(branch));
     at += STORE_SIZE;
   }
-  if (build->abyss_check) {
+  if (OOTGZ_PATCH_VERSION >= 6 && build->abyss_check) {
     uint32_t site_at = build->abyss_check;
     uint32_t a = no_void_at;
     uint32_t no_void_code[NO_VOID_INSNS] = {

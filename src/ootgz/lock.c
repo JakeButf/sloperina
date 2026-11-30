@@ -7,6 +7,7 @@
  * zone sets Link's position through the same stores. lock_hold is save / load position's, while a load
  * settles. Any lock also freezes the collision resolver's stores, or the collision would push him back. */
 #include "lock.h"
+#include "ootgz_version.h"
 
 #include "gamedata.h"
 #include "gfx.h"
@@ -46,7 +47,7 @@ static void apply(void)
   *(volatile uint64_t *)MAIN(z64hd_game->lock_slot) = word;
 }
 
-bool lock_no_void_available(void) { return z64hd_game->lock_slot != 0 && z64hd_game->abyss_check != 0; }
+bool lock_no_void_available(void) { return OOTGZ_PATCH_VERSION >= 6 && z64hd_game->lock_slot != 0 && z64hd_game->abyss_check != 0; }
 
 bool lock_no_void_is_set(void) { return no_void; }
 
