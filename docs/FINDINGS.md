@@ -542,6 +542,12 @@ Objects:
   none pass `OcarinaWarp_Arrive` and clear the reserved starter as soon as the game has reserved the map.
 - **Found by:** dumping every event flow's `EventReserveBancChange` (`evfl`) and comparing the layouts of an
   exit spawn and the Minuet pad.
+- **Banc Storage (experimental):** `ReserveBancChange` also has a `Sequence_ReservedNextCancelSleepRot`
+  writer (node 6). Nodes 9, 14 and 16 hash the enum names. `ChangeBancOnEvent` is choice 3, stored as
+  `0xB7AD4C9D`. The module sets this control value on the `IsStartOnEvent` true branch. The Shadow Temple
+  escape flow itself passes false, fade 2 (white), `Graveyard_Adult / ShadowNocturne`, an empty starter
+  and `ShadowTemple_Warp_Graveyard`. The menu combines that destination with the on-event control value
+  without starting either flow. The subsequent save-load sequence still needs in-game verification.
 
 ### 5.19 Copies of Link's position; the native levitate (in progress)
 - **A copy, not the record:** Link's actor `[+0x8]` → `[+0x458]` → `[+0x410]` → `+0x288` holds (x, y, z) doubles 0.585 above

@@ -1,5 +1,8 @@
 {
  "source": "oot26-tools oot_link_tools.CT v1.1 (github.com/mrissaoussama/oot26-tools)",
+ "banc_arrivals": {
+  "Graveyard_Adult/ShadowNocturne": "ShadowTemple_Warp_Graveyard"
+ },
  "spawns": {
   "BarinadeStage": [
    [

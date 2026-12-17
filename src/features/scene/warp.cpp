@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "app/lang.hpp"
 #include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -65,6 +66,106 @@ void trigger_spawn_warp(int map_idx, int spawn_idx) noexcept {
 bool set_str(u32 hash, std::string_view value) noexcept {
   auto gd = game::active_gamedata();
   return gd.has_value() && gd->set_str(hash, value);
+}
+
+// ReserveBancChange nodes 9, 14 and 16 hash the names. ChangeBancOnEvent is choice 3 in
+// gamedata_fields.json, but GameData stores the hash, not that choice number.
+constexpr u32 kChangeBanc = "ChangeBancOnEvent"_mmh3;
+constexpr u32 kIdle = "Idle"_mmh3;
+
+// No warp target, age override, event request or frame work. Leave consumption to the game.
+bool write_reservation(const game::GameData& gd, const warp_map_t& m, const spawn_t& s,
+                       std::string_view event) noexcept {
+  using namespace game::field;
+  const auto control = gd.get(kControlInEvent);
+  if (!control || (*control != kIdle && *control != kChangeBanc) ||
+      !gd.get(kReservedDungeonRoom) || !gd.get(kBancChangeFade) ||
+      !gd.get(kReservedPosition) || !gd.get(kReservedCancelSleepRot) ||
+      !gd.str_addr(kReservedNextMap) || !gd.str_addr(kReservedSpawn) ||
+      !gd.str_addr(kReservedEvent) || !gd.str_addr(kReservedStarter))
+    return false;
+
+  // Only exit actors share the start point's name (spawn_starters.json). The third
+  // column of warps.json is a description.
+  const std::string_view starter = s.starter ? std::string_view(s.pos) : "";
+  const u32 fade = s.starter ? "BlackFade"_mmh3 : "WhiteFade"_mmh3;
+  if (!gd.set(kReservedPosition, Vec3{}) || !gd.set(kReservedCancelSleepRot, Vec3{}) ||
+      !gd.set(kBancChangeFade, fade) || !gd.set(kReservedSpawn, std::string_view(s.pos)) ||
+      !gd.set(kReservedEvent, event) || !gd.set(kReservedStarter, starter))
+    return false;
+  gd.set_int(kReservedDungeonRoom, -1);
+  return gd.set(kReservedNextMap, std::string_view(m.name)) && gd.set(kControlInEvent, kChangeBanc);
+}
+
+void reserve_spawn(const warp_map_t& m, const spawn_t& s) noexcept {
+  const auto gd = game::active_gamedata();
+  // The generic exit arrival needs an actor (FINDINGS 5.18). Keep explicit blue warp events.
+  const std::string_view event = !s.starter && s.event == kStandardArrival ? kNoStarterArrival : s.event;
+  if (g_warp.pending() || !gd || !write_reservation(*gd, m, s, event)) {
+    render::post_notice("can't reserve: check game data or cancel pending warp");
+    return;
+  }
+  platform::log_printf("banc storage: reserved %s / %s, event %s, starter %s",
+                       static_cast<const char*>(m.name), static_cast<const char*>(s.pos),
+                       event.data(), s.starter ? static_cast<const char*>(s.pos) : "");
+  render::post_notice("reserved - load a save from the + menu");
+}
+
+void clear_reservation() noexcept {
+  using namespace game::field;
+  const auto gd = game::active_gamedata();
+  const auto control = gd ? gd->get(kControlInEvent) : std::nullopt;
+  // Undo the dispatch flag too, without resetting an unrelated event's control value.
+  if (g_warp.pending() || !gd || !gd->ready() || !control ||
+      (*control == kChangeBanc && !gd->set(kControlInEvent, kIdle)) ||
+      !gd->set(kReservedNextMap, "") || !gd->set(kReservedSpawn, "") ||
+      !gd->set(kReservedEvent, "") || !gd->set(kReservedStarter, "")) {
+    render::post_notice("can't clear reservation");
+    return;
+  }
+  platform::log_printf("banc storage: cleared");
+  render::post_notice("reservation cleared");
+}
+
+void reservation_status(StringSink& out) noexcept {
+  const auto gd = game::active_gamedata();
+  const auto map = gd ? gd->get(game::field::kReservedNextMap) : std::nullopt;
+  if (!map || map->empty()) {
+    app::trf(out, "no reservation");
+    return;
+  }
+  const auto spawn = gd->get(game::field::kReservedSpawn);
+  app::trf(out, "reserved %s / %s", map->c_str(), spawn ? spawn->c_str() : "?");
+}
+
+// Reuse one spawn page for all maps, within the fixed menu page pool.
+void open_banc_spawns(u16 page, int m) noexcept {
+  auto& menu = app::menu_system();
+  menu.rebuild_page(page, [m](app::MenuBuilder& b) noexcept {
+    const auto& map = data_warp_maps[m];
+    b.heading(map.name);
+    auto add = [&](const spawn_t& s) {
+      b.action(s.pos, [m, &s]() noexcept { reserve_spawn(data_warp_maps[m], s); });
+    };
+    for (const auto& s : game::data::spawns_for(map)) {
+      const spawn_t* arrival = &s;
+      for (int i = 0; i < data_n_banc_extras; ++i) {
+        const auto& extra = data_banc_extras[i];
+        if (extra.map.off == map.name.off && extra.spawn.pos.off == s.pos.off)
+          arrival = &extra.spawn;
+      }
+      add(*arrival);
+    }
+    for (int i = 0; i < data_n_banc_extras; ++i) {
+      const auto& extra = data_banc_extras[i];
+      if (extra.hidden && extra.map.off == map.name.off) {
+        add(extra.spawn);
+        b.hint("duplicate or missing start point on this map");
+      }
+    }
+    b.back().dynamic_value("", reservation_status).footer_rows(1);
+  });
+  menu.goto_page(page);
 }
 
 }  // namespace
@@ -249,7 +350,7 @@ void WarpFeature::on_frame(bool /*menu_open*/) noexcept {
 
 void WarpFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("warps", [&](app::MenuBuilder& sub) {
-    sub.submenu("places", [&](app::MenuBuilder& places) {
+    auto picker = [](app::MenuBuilder& places, u16 banc_page = app::kNoMenuPage) {
       for (int cat = 0; cat < WC_COUNT; ++cat) {
         bool has_maps = false;
         for (int m = 0; m < data_n_warp_maps && !has_maps; ++m)
@@ -261,6 +362,10 @@ void WarpFeature::on_menu(app::MenuBuilder& root) noexcept {
             if (data_warp_maps[m].category != cat)
               continue;
             const auto& wm = data_warp_maps[m];
+            if (banc_page != app::kNoMenuPage) {
+              cat_menu.action(wm.label, [banc_page, m]() noexcept { open_banc_spawns(banc_page, m); });
+              continue;
+            }
             cat_menu.submenu(wm.label, [&](app::MenuBuilder& sp_menu) {
               for (int k = 0; k < wm.n; ++k) {
                 const int si = wm.first + k;
@@ -271,7 +376,17 @@ void WarpFeature::on_menu(app::MenuBuilder& root) noexcept {
           }
         });
       }
-    });
+    };
+    sub.submenu("places", picker);
+    if (const auto page = app::menu_system().create_page("reserve spawn")) {
+      sub.submenu("banc storage", [&](app::MenuBuilder& banc) {
+        picker(banc, *page);
+        banc.action("clear reservation", clear_reservation)
+            .back()
+            .dynamic_value("", reservation_status)
+            .label("after reserving, load a save from the + menu");
+      }).hint("reserve a destination without starting a warp");
+    }
   });
 }
 

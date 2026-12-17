@@ -14453,6 +14453,25 @@ const interact_actor_t data_interact_actors[] = {
   { 38465u, 1239, 2, 0.0f, 0 },
 };
 const int data_n_interact_actors = sizeof(data_interact_actors) / sizeof(*data_interact_actors);
+const banc_extra_t data_banc_extras[] = {
+  { 5245u, { 9128u, 9128u, 9150u, 0 }, 1 },
+  { 4729u, { 13813u, 13813u, 13845u, 0 }, 1 },
+  { 5313u, { 38469u, 38469u, 7061u, 0 }, 1 },
+  { 5313u, { 38471u, 38471u, 7061u, 0 }, 1 },
+  { 5313u, { 9004u, 9004u, 38473u, 0 }, 0 },
+  { 4789u, { 13965u, 13965u, 13996u, 0 }, 1 },
+  { 4815u, { 14036u, 14036u, 14072u, 0 }, 1 },
+  { 4856u, { 13360u, 13360u, 13380u, 0 }, 1 },
+  { 5352u, { 12222u, 12222u, 12249u, 0 }, 1 },
+  { 4883u, { 13642u, 13642u, 13674u, 0 }, 1 },
+  { 4883u, { 13715u, 13715u, 13751u, 0 }, 1 },
+  { 4914u, { 14285u, 14285u, 14326u, 0 }, 1 },
+  { 5603u, { 12964u, 12964u, 13001u, 0 }, 1 },
+  { 5109u, { 14526u, 14526u, 14553u, 0 }, 1 },
+  { 5109u, { 14613u, 14613u, 14649u, 0 }, 1 },
+};
+const int data_n_banc_extras = sizeof(data_banc_extras) / sizeof(*data_banc_extras);
+
 const char data_strs[] =
   "\0"
   "deku sticks\0"
@@ -16192,4 +16211,7 @@ const char data_strs[] =
   "Obj_Zora_GuidePost_A_02\0"
   "Obj_Zora_SignBoard_A_01\0"
   "Pot\0"
+  "5\0"
+  "6\0"
+  "ShadowTemple_Warp_Graveyard\0"
 ;

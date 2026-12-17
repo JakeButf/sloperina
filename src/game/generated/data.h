@@ -58,6 +58,8 @@ enum { WC_CHILD, WC_ADULT, WC_DUNGEON, WC_BOSS, WC_OTHER, WC_COUNT };
 /* starter: an actor in the map shares the spawn's name (an exit), which the standard arrival
  * event needs as its event starter (spawn_starters.json) */
 typedef struct { DATA_STR label, pos, event; uint8_t starter; } spawn_t;
+/* Banc Storage also lists hidden start points and can override a generic arrival with a blue warp. */
+typedef struct { DATA_STR map; spawn_t spawn; uint8_t hidden; } banc_extra_t;
 typedef struct { DATA_STR name, label; uint8_t category, dungeon; uint16_t first, n; } warp_map_t;
 
 extern const inv_item_t  data_items[];       extern const int data_n_items;
@@ -86,6 +88,7 @@ extern const uint32_t    data_action_guide_navi;
 extern const DATA_STR data_warp_categories[WC_COUNT];
 extern const warp_map_t  data_warp_maps[];   extern const int data_n_warp_maps;
 extern const spawn_t     data_spawns[];      extern const int data_n_spawns;
+extern const banc_extra_t data_banc_extras[]; extern const int data_n_banc_extras;
 
 /* air walls (airwalls.json): a wall's world point for a local shape point p is t + R (s * p), with
  * R = Rz Ry Rx from r (radians), as sead's makeR (airwall.py). kind (tools/airwalls.py "link"): 0 stops Link (an

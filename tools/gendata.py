@@ -496,6 +496,10 @@ def spawn_label(position, source, map_name):
     return label
 
 
+def has_exit(starters, name, position):
+    return int("FieldAndDungeonEntranceEventRequestActor" in starters.get(name, {}).get(position, []))
+
+
 def write_warps(out, warps, starters):
     """The warp menu: maps by category then label, each with its spawns. Returns (maps, spawns)."""
     out.write("const uint32_t data_warp_categories[WC_COUNT] = { "
@@ -509,7 +513,7 @@ def write_warps(out, warps, starters):
                 if f"{name}/{position}" in HIDDEN_SPAWNS:
                     continue
                 # does the spawn have an event starter actor (tools/spawnstarters.py)?
-                has_starter = int(bool(starters.get(name, {}).get(position)))
+                has_starter = has_exit(starters, name, position)
                 spawns.append((spawn_label(position, source, name), position, event, has_starter))
             maps.append((name, map_label(name), map_category, int(name in DUNGEONS), first, len(spawns) - first))
     out.write("const warp_map_t data_warp_maps[] = {")
@@ -521,6 +525,21 @@ def write_warps(out, warps, starters):
         out.write(f"  {{ {c_string(label)}, {c_string(position)}, {c_string(event)}, {has_starter} }},")
     out.end_array("data_spawns", blank_line=False)
     return maps, spawns
+
+
+def write_banc_extras(out, warps, starters):
+    """Keep the warp and reload lists intact. Blue warp arrivals come from Dm_SY_BancChange_EscapeDungeon."""
+    arrivals = warps["banc_arrivals"]
+    out.write("const banc_extra_t data_banc_extras[] = {")
+    for name, rows in warps["spawns"].items():
+        for position, event, _ in rows:
+            key = f"{name}/{position}"
+            if key not in HIDDEN_SPAWNS and key not in arrivals:
+                continue
+            event = arrivals.get(key, event)
+            out.write(f"  {{ {c_string(name)}, {{ {c_string(position)}, {c_string(position)}, "
+                      f"{c_string(event)}, {has_exit(starters, name, position)} }}, {int(key in HIDDEN_SPAWNS)} }},")
+    out.end_array("data_banc_extras")
 
 
 def write_airwalls(out, airwall_maps, prefix="air", what="walls"):
@@ -748,6 +767,7 @@ def main():
     rails, rail_maps = write_rails(out, read_json("rails.json")["maps"])
     interactions = read_json("interactions.json")
     interacting = write_interactions(out, interactions["actors"], interactions.get("doors"))
+    write_banc_extras(out, warps, starters)
 
     missing = [title for kind, title in ITEM_SCREEN if kind in ("owned",) and title not in out.fields]
     missing += [title for title in GEAR if title not in out.fields]

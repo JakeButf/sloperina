@@ -30,6 +30,10 @@ goes back. As in gz, every control can be rebound in **settings > rebind command
 
 - **link**: health, heart containers, rupees, age and reload map; position, speed and map; what Link wears (equips).
 - **warps**: any map and spawn point, at once, with the game's own fade.
+  For Banc Storage, choose **warps > banc storage**, then a category, map and start point.
+  Selecting a start point only reserves it. Close the overlay and load a save from the game's **+** menu.
+  To undo it before loading, choose **clear reservation**. For the Shadow Temple blue warp, select
+  **overworld (adult) > graveyard > ShadowNocturne**.
 - **scene**: the map's air walls drawn over the game (collision); where Link voids out; reload the map.
 - **cheats**: infinite health, rupees, magic and ammo; 2x movement speed.
 - **inventory**: items, equipment, collection (upgrades, strength, scale, magic), bottles, quest items, songs,

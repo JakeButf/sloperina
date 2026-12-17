@@ -6,16 +6,19 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "app/ui/builder.hpp"
 #include "core/hash.hpp"
 #include "fakes/fake_fs.hpp"
 #include "fakes/fake_svc.hpp"
 #include "features/saves/memfile.hpp"
 #include "features/saves/memfile_actors.hpp"
+#include "features/scene/warp.hpp"
 #include "game/builds.hpp"
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
@@ -1315,6 +1318,111 @@ void test_bss_pool_and_error_reporting() {
   std::puts("PASS: pool, in-place save_buf shrinking, fallback promotion, errors");
 }
 
+// Use the same mock GameDataMgr to exercise the actual menu callbacks without loading a file.
+void test_banc_storage() {
+  init_env();
+  constexpr u32 room = 0x050249D2, fade = 0x9B2BA99B, control = 0x8C1BBE2F;
+  constexpr u32 pos = 0x52046B85, rot = 0x1662143E;
+  set_type_count(T_INT, 5);
+  add_entry(T_INT, 4, room, -1);
+  std::memset(tbl_enum, 0, sizeof tbl_enum);
+  set_type_count(T_ENUM, 2);
+  add_entry(T_ENUM, 0, fade, -1);
+  add_entry(T_ENUM, 1, control, -1);
+  put<u32>(value_of(T_ENUM, control), "Idle"_mmh3);
+  set_type_count(T_VEC3, 4);
+  add_entry(T_VEC3, 2, pos, -1);
+  add_entry(T_VEC3, 3, rot, -1);
+  for (const auto h : {pos, rot})
+    put<Vec3>(value_of(T_VEC3, h), {1, 2, 3});
+
+  auto& menu = app::menu_system();
+  menu.reset();
+  app::MenuBuilder root(menu, menu.root_page());
+  app::for_each_feature([&](app::Feature& f) { f.on_menu(root); });
+  menu.finalize_pages();
+  menu.set_open(true);
+  auto row = [&](u16 page, std::string_view label) -> const app::MenuItem& {
+    for (const auto& item : menu.page(page)->items)
+      if (item.label == label)
+        return item;
+    assert(false && "missing menu item");
+    std::abort();
+  };
+  auto sub = [&](u16 page, std::string_view label) {
+    return std::get<app::SubmenuData>(row(page, label).data).target_page;
+  };
+  auto press = [&](u16 page, std::string_view label) {
+    std::get<app::ActionData>(row(page, label).data).fn();
+  };
+  const auto warps = sub(menu.root_page(), "warps");
+  const auto banc = sub(warps, "banc storage");
+  const auto adult = sub(banc, "overworld (adult)");
+  const auto normal = sub(sub(sub(warps, "places"), "overworld (adult)"), "graveyard");
+  assert(std::holds_alternative<app::ActionData>(row(normal, "from playing nocturne of shadow").data));
+  // Each category reuses the same spawn page. Count all the entries, even those omitted from places.
+  int maps = 0, starts = 0;
+  for (const auto& category : menu.page(banc)->items) {
+    const auto* page = std::get_if<app::SubmenuData>(&category.data);
+    if (!page)
+      continue;
+    for (const auto& map : menu.page(page->target_page)->items) {
+      if (const auto* open = std::get_if<app::ActionData>(&map.data)) {
+        menu.goto_page(page->target_page);
+        open->fn();
+        ++maps;
+        for (const auto& item : menu.page(menu.current_page())->items)
+          starts += std::holds_alternative<app::ActionData>(item.data);
+      }
+    }
+  }
+  assert(maps == 80 && starts == 336);
+  menu.goto_page(adult);
+  press(adult, "graveyard");
+  const auto spawns = menu.current_page();
+  assert(std::string_view(str_of(GD_STR_NEXT_MAP)).empty());
+  press(spawns, "ShadowNocturne");
+  for (int i = 0; i < 600; ++i)
+    warp_feature().on_frame(false);
+  assert(menu.is_open() && !warp_feature().pending() && warp_feature().last_target_map().empty());
+  assert(req_load_calls == 0 && warp_silent_calls == 0 && teleport_calls == 0);
+  assert(std::string_view(str_of(GD_STR_MAP)) == "HyruleField_Adult");
+  assert(std::string_view(str_of(GD_STR_NEXT_MAP)) == "Graveyard_Adult");
+  assert(std::string_view(str_of(GD_STR_SPAWN)) == "ShadowNocturne");
+  assert(std::string_view(str_of(GD_STR_EVENT)) == "ShadowTemple_Warp_Graveyard");
+  assert(std::string_view(str_of(GD_STR_STARTER)).empty());
+  assert(get_int(room) == -1 && get<u32>(value_of(T_ENUM, fade)) == "WhiteFade"_mmh3);
+  assert(get<u32>(value_of(T_ENUM, control)) == "ChangeBancOnEvent"_mmh3);
+  for (const auto h : {pos, rot})
+    assert(get<Vec3>(value_of(T_VEC3, h)).len_sq() == 0);
+  FixedString<128> status;
+  auto sink = status.sink();
+  std::get<app::DynamicValueData>(menu.page(spawns)->items.back().data).format(sink);
+  assert(status.view().contains("Graveyard_Adult / ShadowNocturne"));
+
+  press(spawns, "GraveYard_ShadowTempleSide");
+  assert(std::string_view(str_of(GD_STR_STARTER)) == "GraveYard_ShadowTempleSide");
+  assert(std::string_view(str_of(GD_STR_EVENT)) == "Dm_SY_BancChangeArrive_ShadowTemple_01");
+  assert(get<u32>(value_of(T_ENUM, fade)) == "BlackFade"_mmh3);
+  const auto child = sub(banc, "overworld (child)");
+  menu.goto_page(child);
+  press(child, "graveyard");
+  press(menu.current_page(), "ShadowNocturne");
+  assert(std::string_view(str_of(GD_STR_NEXT_MAP)) == "Graveyard_Child");
+  assert(std::string_view(str_of(GD_STR_STARTER)).empty());
+  assert(std::string_view(str_of(GD_STR_EVENT)) == "OcarinaWarp_Arrive");
+  press(banc, "clear reservation");
+  for (const auto h : {GD_STR_NEXT_MAP, GD_STR_SPAWN, GD_STR_EVENT, GD_STR_STARTER})
+    assert(std::string_view(str_of(h)).empty());
+  assert(get<u32>(value_of(T_ENUM, control)) == "Idle"_mmh3);
+  assert(!warp_feature().pending());
+  put<u32>(value_of(T_ENUM, control), "ResetGimmick"_mmh3);
+  press(spawns, "ShadowNocturne");
+  assert(std::string_view(str_of(GD_STR_NEXT_MAP)).empty());
+  assert(get<u32>(value_of(T_ENUM, control)) == "ResetGimmick"_mmh3);
+  std::puts("PASS: Banc Storage reserves only, selects the exit starter and clears");
+}
+
 }  // namespace
 
 int main() {
@@ -1329,6 +1437,7 @@ int main() {
   test_camera_ai_chain();
   test_scene_chains();
   test_bss_pool_and_error_reporting();
+  test_banc_storage();
   std::printf("test_memfile_core: all checks passed\n");
   return 0;
 }
